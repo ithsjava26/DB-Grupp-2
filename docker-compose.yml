@@ -1,0 +1,38 @@
+services:
+  mongodb:
+    # Atlas Local-imagen innehåller sökmotorn (mongot) som behövs för $vectorSearch
+    image: mongodb/mongodb-atlas-local:latest
+    container_name: nosqlsok-mongodb
+    ports:
+      - "127.0.0.1:27017:27017"   # bara åtkomlig från den egna datorn
+    environment:
+      MONGODB_INITDB_ROOT_USERNAME: ${MONGO_USER}
+      MONGODB_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+      - mongot-data:/data/mongot
+
+  redis:
+    image: redis:latest
+    container_name: nosqlsok-redis
+    ports:
+      - "127.0.0.1:6379:6379"   # bara åtkomlig från den egna datorn
+    volumes:
+      - redis-data:/data
+
+  ollama:
+    # Lokal embedding-modell. Hoppa över tjänsten om ni redan kör Ollama direkt på datorn.
+    image: ollama/ollama:latest
+    container_name: nosqlsok-ollama
+    ports:
+      - "127.0.0.1:11434:11434"   # bara åtkomlig från den egna datorn
+    volumes:
+      - ollama-data:/root/.ollama
+
+volumes:
+  mongo-data:
+  mongo-config:
+  mongot-data:
+  redis-data:
+  ollama-data:
