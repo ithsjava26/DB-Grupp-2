@@ -2,12 +2,16 @@ package se.grupp.nosqlsok.cli;
 
 import com.mongodb.MongoException;
 import se.grupp.nosqlsok.cache.KeyValueStore;
+import se.grupp.nosqlsok.cache.RedisKeys;
+import se.grupp.nosqlsok.cache.SearchCache;
+import se.grupp.nosqlsok.cache.SearchHistory;
 import se.grupp.nosqlsok.cache.StoreUnavailableException;
 import se.grupp.nosqlsok.config.AppConfig;
 import se.grupp.nosqlsok.db.MongoConnection;
 import se.grupp.nosqlsok.embedding.EmbeddingClient;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Scanner;
 
@@ -20,11 +24,18 @@ import java.util.Scanner;
 public class CommandLoop {
 
     private static final String LINE = "=".repeat(56);
+    private static final int HISTORY_SHOWN = 10;
 
     private static final String MENU = """
             %1$s
                                   NOSQL-SÖK
             %1$s
+            Redis
+              history             Senaste sökningarna
+              stats               Räknare och statistik
+              cache               Vad som ligger i cachen
+              cache clear         Töm cachen
+
             System
               check               Status för MongoDB, Redis och Ollama
               help                Visa menyn
@@ -35,15 +46,20 @@ public class CommandLoop {
     private final MongoConnection mongo;
     private final KeyValueStore store;
     private final EmbeddingClient embeddings;
+    private final SearchHistory history;
+    private final SearchCache cache;
     private final Scanner in = new Scanner(System.in);
     /** Sätts när det senaste kommandot var okänt eller gav ett fel. */
     private boolean lastCommandFailed;
 
-    public CommandLoop(AppConfig config, MongoConnection mongo, KeyValueStore store, EmbeddingClient embeddings) {
+    public CommandLoop(AppConfig config, MongoConnection mongo, KeyValueStore store, EmbeddingClient embeddings,
+                       SearchHistory history, SearchCache cache) {
         this.config = config;
         this.mongo = mongo;
         this.store = store;
         this.embeddings = embeddings;
+        this.history = history;
+        this.cache = cache;
     }
 
     public void run() {
@@ -83,6 +99,9 @@ public class CommandLoop {
 
         try {
             switch (command) {
+                case "history" -> printHistory();
+                case "stats" -> printStats();
+                case "cache" -> cacheCommand(argument);
                 case "check" -> check();
                 case "help", "meny", "?" -> System.out.println(MENU);
                 case "exit", "quit" -> {
@@ -110,6 +129,68 @@ public class CommandLoop {
             System.out.println("[FEL] Oväntat fel (" + e.getClass().getSimpleName() + "): " + e.getMessage());
         }
         return true;
+    }
+
+    // ---------------------------------------------------------------- Redis
+
+    private void printHistory() {
+        List<String> entries = history.latest(HISTORY_SHOWN);
+        if (entries.isEmpty()) {
+            System.out.println("Inga sökningar än.");
+            return;
+        }
+        System.out.println("Senaste sökningarna (nyaste först):");
+        for (int i = 0; i < entries.size(); i++) {
+            System.out.printf("%3d. %s%n", i + 1, entries.get(i));
+        }
+    }
+
+    private void printStats() {
+        System.out.println("Redis-räknare (sedan start):");
+        try {
+            System.out.println("  importerade dokument:  " + counter(RedisKeys.STAT_DOCUMENTS_IMPORTED));
+            System.out.println("  importerade chunks:    " + counter(RedisKeys.STAT_CHUNKS_IMPORTED));
+            System.out.println("  fulltextsökningar:     " + counter(RedisKeys.searchCount("search")));
+            System.out.println("  vektorsökningar:       " + counter(RedisKeys.searchCount("vsearch")));
+            System.out.println("  hybridsökningar:       " + counter(RedisKeys.searchCount("hsearch")));
+            printHitRate(cache.info());
+        } catch (StoreUnavailableException e) {
+            System.out.println("  Redis svarar inte – räknarna kan inte visas.");
+        }
+    }
+
+    private void cacheCommand(String argument) {
+        switch (argument.toLowerCase(Locale.ROOT)) {
+            case "" -> printCacheInfo();
+            case "clear" -> {
+                int removed = cache.clearAll();
+                System.out.println("[OK] Cachen är tömd: " + removed + " poster borttagna. Nästa sökning går mot MongoDB.");
+            }
+            default -> System.out.println("Användning: cache eller cache clear");
+        }
+    }
+
+    private void printCacheInfo() {
+        SearchCache.CacheInfo info = cache.info();
+        System.out.println("Cachade sökresultat:   " + info.totalResults()
+                + " (fulltext " + info.fullTextResults()
+                + ", vektor " + info.vectorResults()
+                + ", hybrid " + info.hybridResults() + ")");
+        System.out.println("Cachade frågevektorer: " + info.queryVectors());
+        System.out.println("Livslängd (TTL):       sökresultat " + info.resultTtlSeconds() + " s, frågevektorer "
+                + info.vectorTtlSeconds() / 3600 + " h");
+        printHitRate(info);
+    }
+
+    private static void printHitRate(SearchCache.CacheInfo info) {
+        long rate = info.hitRatePercent();
+        System.out.printf("  cache: %d träffar, %d missar%s%n", info.hits(), info.misses(),
+                rate >= 0 ? " (" + rate + " % träffar)" : "");
+    }
+
+    private long counter(String key) {
+        String value = store.get(key);
+        return value == null ? 0 : Long.parseLong(value);
     }
 
     // ---------------------------------------------------------------- System

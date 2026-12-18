@@ -9,7 +9,7 @@ Projektet bygger på en prototyp som Peter tog fram och som hela gruppen har tes
 | Steg | Område | Ansvarig | Status |
 |---|---|---|---|
 | 1 | Grund: inställningar, anslutningar, meny | Peter | ✔ klart |
-| 2 | Redis: cache, historik, räknare | Jelena | – |
+| 2 | Redis: cache, historik, räknare | Jelena | ✔ klart |
 | 3 | Import: chunkning, hash, dubbletter, dokument | Oliver | – |
 | 4 | Sökning: fulltext, vektor, hybrid | Gemensamt | – |
 
@@ -66,6 +66,10 @@ Vänta tills MongoDB visar `(healthy)`. Modellen är cirka 1,2 GB och laddas bar
 
 | Kommando | Vad det gör |
 |---|---|
+| `history` | Visar de senaste sökningarna |
+| `stats` | Visar räknare och statistik |
+| `cache` | Visar vad som ligger i cachen |
+| `cache clear` | Tömmer cachen |
 | `check` | Kontrollerar att MongoDB, Redis och Ollama svarar |
 | `help` | Visar menyn |
 | `exit` | Avslutar |
@@ -105,3 +109,6 @@ Högerklicka på `src/test/java` i IntelliJ och välj **Run 'All Tests'**.
 | `AppConfigTest` | Kontroll av `.env`, och att lösenord aldrig syns |
 | `ConnectionsIntegrationTest` | Anslutningar till MongoDB och Redis, och Redis-lagret |
 | `OllamaEmbeddingClientIntegrationTest` | Den riktiga AI-modellen |
+| `HasherTest` | SHA-256 |
+| `SearchCacheTest` | Cache, nyckelnamn och tömning, med ett lager i minnet |
+| `SearchCacheIntegrationTest` | Cache med TTL, frågevektorer och historik mot riktig Redis |
