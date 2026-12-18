@@ -1,0 +1,45 @@
+# Kör alla tester på GitHub vid varje push och pull request.
+# Jobbet heter "test", samma namn som den obligatoriska kontrollen i reglerna för main.
+# Integrationstesterna startar MongoDB och Redis med Testcontainers, som fungerar
+# eftersom Docker finns på GitHubs Ubuntu-maskiner. Ollama finns inte där, så testet
+# av den riktiga AI-modellen hoppas över. Inga lösenord behövs: testerna skapar egna.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Maven Central svarar ibland 429 (för många anrop) till GitHubs maskiner.
+  # Då väntar Maven och försöker igen i stället för att ge upp direkt.
+  MAVEN_ARGS: >-
+    -B
+    -Daether.connector.http.retryHandler.count=5
+    -Daether.connector.http.retryHandler.interval=15000
+    -Daether.connector.http.retryHandler.serviceUnavailable=429,503
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Hämta bibliotek och kompilera
+        # Upp till tre försök, med en minuts paus, om Maven Central fortfarande säger nej
+        run: |
+          for attempt in 1 2 3; do
+            mvn test-compile && exit 0
+            echo "Försök $attempt misslyckades, väntar 60 sekunder"
+            sleep 60
+          done
+          exit 1
+      - name: Kör testerna
+        run: mvn test
