@@ -8,11 +8,16 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Hämtar embedding-vektorer från en lokal Ollama-server via POST /api/embed.
@@ -53,14 +58,20 @@ public class OllamaEmbeddingClient implements EmbeddingClient, AutoCloseable {
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
 
+        // timeout() på anropet gäller bara tills svaret börjar komma. Med en gemensam
+        // tidsgräns för hela svaret kan ett svar som fastnar halvvägs inte låsa programmet.
+        CompletableFuture<HttpResponse<String>> pending = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         HttpResponse<String> response;
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (ConnectException e) {
-            throw new IOException("Ollama svarar inte på " + endpoint.getHost() + ":" + endpoint.getPort()
-                    + " – kör 'docker compose up -d'", e);
-        } catch (HttpTimeoutException e) {
+            response = pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            pending.cancel(true);
             throw new IOException("Ollama svarade inte inom " + REQUEST_TIMEOUT.toSeconds() + " sekunder", e);
+        } catch (InterruptedException e) {
+            pending.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            throw translate(e.getCause());
         }
 
         if (response.statusCode() != 200) {
@@ -77,6 +88,26 @@ public class OllamaEmbeddingClient implements EmbeddingClient, AutoCloseable {
             result[i] = (float) vector.get(i).asDouble();
         }
         return result;
+    }
+
+    /** Gör om felet från anropet till ett begripligt meddelande. */
+    private IOException translate(Throwable cause) {
+        String address = endpoint.getHost() + ":" + endpoint.getPort();
+        // HttpConnectTimeoutException är en sorts HttpTimeoutException, så den måste kontrolleras först
+        if (cause instanceof HttpConnectTimeoutException) {
+            return new IOException("Kunde inte ansluta till Ollama på " + address + " inom "
+                    + CONNECT_TIMEOUT.toSeconds() + " sekunder – kör 'docker compose up -d'", cause);
+        }
+        if (cause instanceof ConnectException) {
+            return new IOException("Ollama svarar inte på " + address + " – kör 'docker compose up -d'", cause);
+        }
+        if (cause instanceof HttpTimeoutException) {
+            return new IOException("Ollama svarade inte inom " + REQUEST_TIMEOUT.toSeconds() + " sekunder", cause);
+        }
+        if (cause instanceof IOException io) {
+            return io;
+        }
+        return new IOException("Anropet till Ollama misslyckades: " + cause, cause);
     }
 
     private static String shorten(String text) {

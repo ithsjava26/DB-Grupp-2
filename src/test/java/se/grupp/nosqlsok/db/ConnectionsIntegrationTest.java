@@ -76,6 +76,32 @@ class ConnectionsIntegrationTest extends ContainerTestBase {
     }
 
     @Test
+    @DisplayName("Noll poster ger en tom lista, inte hela listan")
+    void zeroCountGivesEmptyList() {
+        store.pushCapped("nosqlsok:lista", "post 1", 3);
+
+        assertEquals(List.of(), store.range("nosqlsok:lista", 0));
+        assertThrows(IllegalArgumentException.class, () -> store.range("nosqlsok:lista", -1));
+    }
+
+    @Test
+    @DisplayName("Maxlängd under 1 stoppas innan något läggs till i listan")
+    void invalidMaxLengthIsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> store.pushCapped("nosqlsok:lista", "post", 0));
+        assertEquals(List.of(), store.range("nosqlsok:lista", 10));
+    }
+
+    @Test
+    @DisplayName("Många nycklar räknas exakt en gång var, även över flera SCAN-sidor")
+    void manyKeysAreCountedOnce() {
+        for (int i = 0; i < 1500; i++) {
+            store.setWithTtl("nosqlsok:cache:" + i, "x", 60);
+        }
+
+        assertEquals(1500, store.countMatching("nosqlsok:cache:*"));
+    }
+
+    @Test
     @DisplayName("Nycklar räknas och tas bort med mönster (SCAN), andra nycklar lämnas kvar")
     void countAndDeleteByPattern() {
         store.setWithTtl("nosqlsok:cache:a", "1", 60);

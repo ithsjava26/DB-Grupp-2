@@ -105,12 +105,23 @@ class AppConfigTest {
     }
 
     @Test
-    @DisplayName("Lösenord läses exakt som de står, även med mellanslag först och sist")
+    @DisplayName("Lösenord läses exakt som de står och ändras aldrig")
     void passwordsAreNotTrimmed() {
-        AppConfig config = config("MONGO_PASSWORD", " lösen med mellanslag ", "REDIS_PASSWORD", " redis ");
+        AppConfig config = config("MONGO_PASSWORD", "lösen med mellanslag", "REDIS_PASSWORD", " redis ");
 
-        assertEquals(" lösen med mellanslag ", config.mongoPassword());
+        assertEquals("lösen med mellanslag", config.mongoPassword());
         assertEquals(" redis ", config.redisPassword());
+    }
+
+    @Test
+    @DisplayName("MongoDB-lösenord som Docker Compose skulle tolka annorlunda stoppas")
+    void composeUnsafePasswordsAreRejected() {
+        for (String unsafe : new String[]{"pa$$word", "\"citat\"", "med#kommentar", "bak\\snedstreck",
+                " mellanslag först", "mellanslag sist "}) {
+            String message = errorFor("MONGO_PASSWORD", unsafe);
+            assertTrue(message.contains("MONGO_PASSWORD"), message);
+            assertFalse(message.contains(unsafe.strip()), "Lösenordet får inte visas i felmeddelandet: " + message);
+        }
     }
 
     @Test
@@ -124,6 +135,8 @@ class AppConfigTest {
     @DisplayName("Ogiltig adress till Ollama stoppas")
     void invalidOllamaUrlIsRejected() {
         assertTrue(errorFor("OLLAMA_URL", "localhost:11434").contains("OLLAMA_URL"));
+        assertTrue(errorFor("OLLAMA_URL", "http://localhost:11434?x=1").contains("OLLAMA_URL"));
+        assertTrue(errorFor("OLLAMA_URL", "http://localhost:11434#ankare").contains("OLLAMA_URL"));
     }
 
     @Test

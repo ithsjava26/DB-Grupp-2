@@ -46,7 +46,7 @@ git clone https://github.com/ithsjava26/DB-Grupp-2.git
 cd DB-Grupp-2
 copy .env.example .env
 ```
-Öppna `.env` och byt `MONGO_PASSWORD=byt-mig` mot ett eget lösenord.
+Öppna `.env` och byt `MONGO_PASSWORD=byt-mig` mot ett eget lösenord. Undvik tecknen `$ " ' \ #` och backtick, och mellanslag först eller sist: Docker Compose tolkar dem annorlunda än programmet, så programmet stoppar sådana lösenord med ett felmeddelande.
 
 ```powershell
 docker compose up -d

@@ -1,6 +1,7 @@
 package se.grupp.nosqlsok.config;
 
 import io.github.cdimascio.dotenv.Dotenv;
+import io.github.cdimascio.dotenv.DotenvException;
 
 import java.net.URI;
 import java.util.function.Function;
@@ -38,9 +39,19 @@ public record AppConfig(
 
     private static final String HIDDEN = "******";
 
+    /** Tecken som Docker Compose och dotenv-java tolkar olika i .env. */
+    static final String COMPOSE_UNSAFE = "$\"'\\#`";
+
     /** Läser inställningarna från .env i projektmappen, eller från miljövariabler. */
     public static AppConfig load() {
-        Dotenv dotenv = Dotenv.configure().ignoreIfMissing().load();
+        Dotenv dotenv;
+        try {
+            dotenv = Dotenv.configure().ignoreIfMissing().load();
+        } catch (DotenvException e) {
+            // Felmeddelandet från tolken kan innehålla hela raden, och då kanske ett
+            // lösenord. Därför visas ett fast meddelande i stället.
+            throw new IllegalStateException(".env kunde inte läsas. Kontrollera att varje rad har formen NAMN=värde.");
+        }
         return from(dotenv::get);
     }
 
@@ -62,7 +73,7 @@ public record AppConfig(
 
         return new AppConfig(
                 env.required("MONGO_USER"),
-                env.password("MONGO_PASSWORD"),
+                env.composePassword("MONGO_PASSWORD"),
                 env.text("MONGO_HOST", "localhost"),
                 env.integer("MONGO_PORT", 27017, 1, 65535),
                 env.text("MONGO_DATABASE", "nosqlsok"),
@@ -124,6 +135,27 @@ public record AppConfig(
             return value;
         }
 
+        /**
+         * Lösenord som också läses av Docker Compose, när MongoDB-containern skapas.
+         * Compose och Java tolkar vissa tecken i .env olika: $ byts ut mot en variabel
+         * i Compose, citattecken och # kan tas bort, och mellanslag först och sist kan
+         * försvinna. Då skulle containern och programmet få olika lösenord. Sådana
+         * lösenord stoppas därför med ett tydligt meddelande, i stället för att ändras.
+         */
+        String composePassword(String key) {
+            String value = password(key);
+            if (value.strip().length() != value.length()) {
+                throw new IllegalStateException(key + " får inte börja eller sluta med mellanslag");
+            }
+            for (char c : COMPOSE_UNSAFE.toCharArray()) {
+                if (value.indexOf(c) >= 0) {
+                    throw new IllegalStateException(key + " får inte innehålla tecknen " + COMPOSE_UNSAFE
+                            + ", eftersom Docker Compose tolkar dem annorlunda än programmet");
+                }
+            }
+            return value;
+        }
+
         String optionalPassword(String key) {
             String value = source.apply(key);
             return value == null || value.isBlank() ? "" : value;
@@ -170,12 +202,14 @@ public record AppConfig(
             String value = text(key, defaultValue);
             try {
                 URI uri = URI.create(value);
-                if (!"http".equals(uri.getScheme()) && !"https".equals(uri.getScheme()) || uri.getHost() == null) {
+                if (!"http".equals(uri.getScheme()) && !"https".equals(uri.getScheme()) || uri.getHost() == null
+                        || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                    // "/api/embed" läggs till efter adressen, så ?fråga eller #ankare skulle ge fel adress
                     throw new IllegalArgumentException();
                 }
             } catch (IllegalArgumentException e) {
                 throw new IllegalStateException(key + " måste vara en adress som börjar med http:// eller https://, "
-                        + "men är \"" + value + "\"");
+                        + "men är \"" + value + "\" (utan ? eller #)");
             }
             return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
         }

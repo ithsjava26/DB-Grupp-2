@@ -30,6 +30,7 @@ public class App {
             System.out.println("[VARNING] MONGO_PASSWORD är fortfarande exempelvärdet från .env.example. Byt det.");
         }
 
+        boolean succeeded = true;
         try (MongoConnection mongo = new MongoConnection(config);
              RedisConnection redis = new RedisConnection(config);
              OllamaEmbeddingClient embeddings = new OllamaEmbeddingClient(config)) {
@@ -38,7 +39,7 @@ public class App {
 
             CommandLoop cli = new CommandLoop(config, mongo, store, embeddings);
             if (args.length > 0) {
-                cli.runOnce(String.join(" ", args));
+                succeeded = cli.runOnce(String.join(" ", args));
             } else {
                 cli.run();
             }
@@ -46,6 +47,10 @@ public class App {
             // MongoDB är källan till sanning, så utan den kan programmet inte starta
             System.err.println("[FEL] MongoDB: " + e.getMessage());
             System.err.println("      Kör 'docker compose ps' och kontrollera att MongoDB är healthy.");
+            System.exit(1);
+        }
+        // Utanför try, så att alla anslutningar hinner stängas innan programmet avslutas
+        if (!succeeded) {
             System.exit(1);
         }
     }

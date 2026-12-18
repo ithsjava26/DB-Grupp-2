@@ -5,7 +5,9 @@ import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.params.ScanParams;
 import redis.clients.jedis.resps.ScanResult;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -47,6 +49,10 @@ public class RedisStore implements KeyValueStore {
 
     @Override
     public void pushCapped(String listKey, String value, int maxLength) {
+        if (maxLength < 1) {
+            // LTRIM med 0 till -1 skulle tömma listan efter att posten lagts till
+            throw new IllegalArgumentException("maxLength måste vara minst 1, men är " + maxLength);
+        }
         call(() -> {
             jedis.lpush(listKey, value);
             return jedis.ltrim(listKey, 0, maxLength - 1);
@@ -55,21 +61,28 @@ public class RedisStore implements KeyValueStore {
 
     @Override
     public List<String> range(String listKey, int count) {
+        if (count < 0) {
+            throw new IllegalArgumentException("count får inte vara negativt, men är " + count);
+        }
+        if (count == 0) {
+            return List.of();   // LRANGE 0 till -1 skulle annars ge hela listan
+        }
         return call(() -> jedis.lrange(listKey, 0, count - 1));
     }
 
     @Override
     public int countMatching(String pattern) {
         return call(() -> {
-            int count = 0;
+            // SCAN kan returnera samma nyckel mer än en gång, så nycklarna samlas i en mängd
+            Set<String> keys = new HashSet<>();
             String cursor = ScanParams.SCAN_POINTER_START;
             ScanParams params = new ScanParams().match(pattern).count(SCAN_BATCH);
             do {
                 ScanResult<String> page = jedis.scan(cursor, params);
-                count += page.getResult().size();
+                keys.addAll(page.getResult());
                 cursor = page.getCursor();
             } while (!ScanParams.SCAN_POINTER_START.equals(cursor));
-            return count;
+            return keys.size();
         });
     }
 

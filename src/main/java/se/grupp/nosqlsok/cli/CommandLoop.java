@@ -36,6 +36,8 @@ public class CommandLoop {
     private final KeyValueStore store;
     private final EmbeddingClient embeddings;
     private final Scanner in = new Scanner(System.in);
+    /** Sätts när det senaste kommandot var okänt eller gav ett fel. */
+    private boolean lastCommandFailed;
 
     public CommandLoop(AppConfig config, MongoConnection mongo, KeyValueStore store, EmbeddingClient embeddings) {
         this.config = config;
@@ -57,13 +59,20 @@ public class CommandLoop {
         }
     }
 
-    /** Kör ett enskilt kommando, t.ex. "check" eller "import dokument/stader", och avsluta. */
-    public void runOnce(String line) {
+    /**
+     * Kör ett enskilt kommando, t.ex. "check" eller "import dokument/stader", och avsluta.
+     *
+     * @return false om kommandot var okänt eller slutade med ett fel, så att App kan
+     *         avsluta med en felkod och ett skript ser att något gick fel
+     */
+    public boolean runOnce(String line) {
         execute(line);
+        return !lastCommandFailed;
     }
 
     /** Returnerar false när programmet ska avslutas. */
     private boolean execute(String line) {
+        lastCommandFailed = false;
         String trimmed = line.strip();
         if (trimmed.isEmpty()) {
             return true;
@@ -80,17 +89,24 @@ public class CommandLoop {
                     System.out.println("Hej då!");
                     return false;
                 }
-                default -> System.out.println("Okänt kommando: " + command + " – skriv 'help' för att se menyn");
+                default -> {
+                    System.out.println("Okänt kommando: " + command + " – skriv 'help' för att se menyn");
+                    lastCommandFailed = true;
+                }
             }
         } catch (StoreUnavailableException e) {
+            lastCommandFailed = true;
             System.out.println("[FEL] Redis svarar inte. Kör 'check', och starta tjänsterna med 'docker compose up -d'.");
         } catch (MongoException e) {
+            lastCommandFailed = true;
             System.out.println("[FEL] MongoDB: " + e.getMessage());
             System.out.println("      Kör 'check', och starta tjänsterna med 'docker compose up -d'.");
         } catch (IllegalStateException e) {
+            lastCommandFailed = true;
             System.out.println("[FEL] " + e.getMessage());
         } catch (RuntimeException e) {
             // Ett oväntat fel ska inte krascha programmet
+            lastCommandFailed = true;
             System.out.println("[FEL] Oväntat fel (" + e.getClass().getSimpleName() + "): " + e.getMessage());
         }
         return true;
@@ -102,11 +118,13 @@ public class CommandLoop {
         try {
             System.out.println("[OK]  MongoDB " + mongo.ping() + " (databas '" + config.mongoDatabase() + "')");
         } catch (MongoException e) {
+            lastCommandFailed = true;
             System.out.println("[FEL] MongoDB: " + e.getMessage());
         }
         try {
             System.out.println("[OK]  Redis svarar " + store.ping());
         } catch (StoreUnavailableException e) {
+            lastCommandFailed = true;
             System.out.println("[FEL] Redis svarar inte – sökningar fungerar, men utan cache och historik");
         }
         try {
@@ -114,8 +132,10 @@ public class CommandLoop {
             System.out.println("[OK]  Ollama " + embeddings.model() + " ger vektorer med "
                     + vector.length + " dimensioner");
         } catch (InterruptedException e) {
+            lastCommandFailed = true;
             Thread.currentThread().interrupt();
         } catch (IOException e) {
+            lastCommandFailed = true;
             System.out.println("[FEL] Ollama: " + e.getMessage()
                     + " (har modellen laddats ner med 'ollama pull " + embeddings.model() + "'?)");
         }
