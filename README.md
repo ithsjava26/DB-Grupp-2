@@ -10,7 +10,7 @@ Projektet bygger på en prototyp som Peter tog fram och som hela gruppen har tes
 |---|---|---|---|
 | 1 | Grund: inställningar, anslutningar, meny | Peter | ✔ klart |
 | 2 | Redis: cache, historik, räknare | Jelena | ✔ klart |
-| 3 | Import: chunkning, hash, dubbletter, dokument | Oliver | – |
+| 3 | Import: chunkning, hash, dubbletter, dokument | Oliver | ✔ klart |
 | 4 | Sökning: fulltext, vektor, hybrid | Gemensamt | – |
 
 **Regler i repot**
@@ -66,6 +66,10 @@ Vänta tills MongoDB visar `(healthy)`. Modellen är cirka 1,2 GB och laddas bar
 
 | Kommando | Vad det gör |
 |---|---|
+| `import <sökväg>` | Läser in en fil eller alla .txt- och .md-filer i en mapp, t.ex. `import dokument/stader` |
+| `list` | Visar inlästa dokument |
+| `show <filnamn>` | Visar ett dokument i sin helhet, t.ex. `show rom` |
+| `reset` | Tar bort alla dokument (frågar först) |
 | `history` | Visar de senaste sökningarna |
 | `stats` | Visar räknare och statistik |
 | `cache` | Visar vad som ligger i cachen |
@@ -95,6 +99,7 @@ Alla värden kontrolleras när programmet startar. Ett felaktigt värde ger ett 
 - Lösenord maskeras (`******`) om inställningarna skrivs ut.
 - Portarna i `docker-compose.yml` är bundna till `127.0.0.1`, så databaserna bara nås från den egna datorn.
 - Alla anslutningar har tidsgränser, och fel i ett kommando stänger aldrig programmet.
+- Bara .txt och .md läses in, filer över 5 MB och symboliska länkar hoppas över, och filnamn i `show` tolkas inte som sökmönster.
 
 ## Tester
 
@@ -112,3 +117,5 @@ Högerklicka på `src/test/java` i IntelliJ och välj **Run 'All Tests'**.
 | `HasherTest` | SHA-256 |
 | `SearchCacheTest` | Cache, nyckelnamn och tömning, med ett lager i minnet |
 | `SearchCacheIntegrationTest` | Cache med TTL, frågevektorer och historik mot riktig Redis |
+| `ChunkerTest` | Uppdelning i chunks med överlapp |
+| `FileImporterIntegrationTest` | Alla utfall vid import, `list` och `show` |

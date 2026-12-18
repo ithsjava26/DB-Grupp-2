@@ -9,8 +9,14 @@ import se.grupp.nosqlsok.cache.StoreUnavailableException;
 import se.grupp.nosqlsok.config.AppConfig;
 import se.grupp.nosqlsok.db.MongoConnection;
 import se.grupp.nosqlsok.embedding.EmbeddingClient;
+import se.grupp.nosqlsok.ingest.FileImporter;
+import se.grupp.nosqlsok.repository.DocumentRepository;
+import se.grupp.nosqlsok.repository.StoredDocument;
 
 import java.io.IOException;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Scanner;
@@ -24,12 +30,19 @@ import java.util.Scanner;
 public class CommandLoop {
 
     private static final String LINE = "=".repeat(56);
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final int HISTORY_SHOWN = 10;
 
     private static final String MENU = """
             %1$s
                                   NOSQL-SÖK
             %1$s
+            Dokument
+              import <sökväg>     Läs in en fil eller mapp (.txt, .md)
+              list                Visa inlästa dokument
+              show <filnamn>      Visa ett dokument i sin helhet
+              reset               Ta bort alla dokument
+
             Redis
               history             Senaste sökningarna
               stats               Räknare och statistik
@@ -48,18 +61,23 @@ public class CommandLoop {
     private final EmbeddingClient embeddings;
     private final SearchHistory history;
     private final SearchCache cache;
+    private final FileImporter importer;
+    private final DocumentRepository repository;
     private final Scanner in = new Scanner(System.in);
     /** Sätts när det senaste kommandot var okänt eller gav ett fel. */
     private boolean lastCommandFailed;
 
     public CommandLoop(AppConfig config, MongoConnection mongo, KeyValueStore store, EmbeddingClient embeddings,
-                       SearchHistory history, SearchCache cache) {
+                       SearchHistory history, SearchCache cache,
+                       FileImporter importer, DocumentRepository repository) {
         this.config = config;
         this.mongo = mongo;
         this.store = store;
         this.embeddings = embeddings;
         this.history = history;
         this.cache = cache;
+        this.importer = importer;
+        this.repository = repository;
     }
 
     public void run() {
@@ -99,6 +117,10 @@ public class CommandLoop {
 
         try {
             switch (command) {
+                case "import" -> importer.importPath(argument);
+                case "list" -> listDocuments();
+                case "show" -> showDocument(argument);
+                case "reset" -> reset();
                 case "history" -> printHistory();
                 case "stats" -> printStats();
                 case "cache" -> cacheCommand(argument);
@@ -131,6 +153,90 @@ public class CommandLoop {
         return true;
     }
 
+    // ---------------------------------------------------------------- Dokument
+
+    private void listDocuments() {
+        List<StoredDocument> documents = repository.listDocuments();
+        if (documents.isEmpty()) {
+            System.out.println("Inga dokument är inlästa. Börja med: import dokument/stader");
+            return;
+        }
+        System.out.printf("%-32s %7s   %s%n", "Dokument", "Chunks", "Uppdaterad");
+        System.out.println("-".repeat(LINE.length()));
+        int chunks = 0;
+        for (StoredDocument doc : documents) {
+            System.out.printf("%-32s %7d   %s%n", doc.displayPath(), doc.chunkCount(), format(doc.updatedAt()));
+            chunks += doc.chunkCount();
+        }
+        System.out.println("-".repeat(LINE.length()));
+        System.out.printf("%d dokument, %d chunks%n", documents.size(), chunks);
+    }
+
+    private void showDocument(String name) {
+        if (name.isBlank()) {
+            System.out.println("Användning: show <filnamn>, t.ex. show rom eller show venedig.md");
+            return;
+        }
+        List<StoredDocument> matches = repository.findByFileName(name);
+        if (matches.isEmpty()) {
+            System.out.println("Hittade inget dokument som heter \"" + name + "\". Skriv 'list' för att se alla.");
+            return;
+        }
+        StoredDocument doc = matches.size() == 1 ? matches.getFirst() : choose(matches);
+        if (doc == null) {
+            return;
+        }
+        System.out.println(LINE);
+        System.out.println(doc.displayPath());
+        System.out.println(LINE);
+        System.out.println(doc.content().strip());
+        System.out.println("-".repeat(LINE.length()));
+        System.out.printf("%d ord, %d chunks, importerad %s, uppdaterad %s%n", doc.wordCount(), doc.chunkCount(),
+                format(doc.importedAt()), format(doc.updatedAt()));
+        System.out.println("SHA-256: " + doc.contentHash());
+    }
+
+    /** Låter användaren välja när flera filer i olika mappar har samma namn. */
+    private StoredDocument choose(List<StoredDocument> matches) {
+        System.out.println("Det finns " + matches.size() + " dokument med det namnet:");
+        for (int i = 0; i < matches.size(); i++) {
+            System.out.printf("  %d. %s%n", i + 1, matches.get(i).displayPath());
+        }
+        System.out.print("Välj nummer (Enter = 1): ");
+        String answer = in.hasNextLine() ? in.nextLine().strip() : "";
+        if (answer.isEmpty()) {
+            return matches.getFirst();
+        }
+        try {
+            int number = Integer.parseInt(answer);
+            if (number >= 1 && number <= matches.size()) {
+                return matches.get(number - 1);
+            }
+        } catch (NumberFormatException e) {
+            // faller igenom till meddelandet nedan
+        }
+        System.out.println("Ogiltigt val. Ange ett nummer mellan 1 och " + matches.size() + ".");
+        return null;
+    }
+
+    private void reset() {
+        System.out.print("Detta tar bort alla dokument och chunks i MongoDB. Skriv 'ja' för att fortsätta: ");
+        if (!in.hasNextLine() || !in.nextLine().strip().equalsIgnoreCase("ja")) {
+            System.out.println("Avbrutet.");
+            return;
+        }
+        repository.deleteAll();
+        int removed;
+        try {
+            removed = cache.clearResults();
+        } catch (StoreUnavailableException e) {
+            removed = -1;
+        }
+        System.out.println("[OK] Dokument och chunks borttagna"
+                + (removed >= 0 ? ", " + removed + " cachade sökresultat tömda." : ". (Redis svarade inte, cachen är kvar.)"));
+        System.out.println("     Importera igen med 'import <sökväg>'.");
+    }
+
     // ---------------------------------------------------------------- Redis
 
     private void printHistory() {
@@ -146,6 +252,9 @@ public class CommandLoop {
     }
 
     private void printStats() {
+        System.out.println("MongoDB (just nu):");
+        System.out.println("  dokument:              " + repository.countDocuments());
+        System.out.println("  chunks:                " + repository.countChunks());
         System.out.println("Redis-räknare (sedan start):");
         try {
             System.out.println("  importerade dokument:  " + counter(RedisKeys.STAT_DOCUMENTS_IMPORTED));
@@ -222,4 +331,7 @@ public class CommandLoop {
         }
     }
 
+    private static String format(Date date) {
+        return date == null ? "–" : DATE.format(date.toInstant().atZone(ZoneId.systemDefault()));
+    }
 }
