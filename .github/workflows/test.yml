@@ -1,0 +1,27 @@
+# Kör alla tester på GitHub vid varje push och pull request.
+# Jobbet heter "test", samma namn som den obligatoriska kontrollen i reglerna för main.
+# Integrationstesterna startar MongoDB och Redis med Testcontainers, som fungerar
+# eftersom Docker finns på GitHubs Ubuntu-maskiner. Ollama finns inte där, så testet
+# av den riktiga AI-modellen hoppas över. Inga lösenord behövs: testerna skapar egna.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Kör testerna
+        run: mvn -B test
