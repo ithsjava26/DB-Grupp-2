@@ -2,6 +2,8 @@ package se.grupp.nosqlsok;
 
 import com.mongodb.MongoException;
 import se.grupp.nosqlsok.cache.KeyValueStore;
+import se.grupp.nosqlsok.cache.SearchCache;
+import se.grupp.nosqlsok.cache.SearchHistory;
 import se.grupp.nosqlsok.cli.CommandLoop;
 import se.grupp.nosqlsok.config.AppConfig;
 import se.grupp.nosqlsok.db.MongoConnection;
@@ -36,8 +38,11 @@ public class App {
              OllamaEmbeddingClient embeddings = new OllamaEmbeddingClient(config)) {
 
             KeyValueStore store = redis.store();
+            SearchCache cache = SearchCache.forConfig(store, config);
+            SearchHistory history = new SearchHistory(store);
 
-            CommandLoop cli = new CommandLoop(config, mongo, store, embeddings);
+            CommandLoop cli = new CommandLoop(config, mongo, store, embeddings,
+                    history, cache);
             if (args.length > 0) {
                 succeeded = cli.runOnce(String.join(" ", args));
             } else {
