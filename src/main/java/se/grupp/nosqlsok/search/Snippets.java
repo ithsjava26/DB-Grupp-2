@@ -1,5 +1,6 @@
 package se.grupp.nosqlsok.search;
 
+import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.Locale;
 
@@ -61,7 +62,7 @@ final class Snippets {
      * stämmer positionen inte längre med originalet.
      */
     private static int findPosition(String text, String lowerQuery) {
-        String[] words = lowerQuery.split("\\s+");
+        String[] words = withoutCombiningMarks(lowerQuery).split("\\s+");
         Arrays.sort(words, (a, b) -> b.length() - a.length());
 
         for (String word : words) {
@@ -77,6 +78,16 @@ final class Snippets {
             }
         }
         return -1;
+    }
+
+    /**
+     * Tar bort fristående kombinerande tecken ur frågan. Med små bokstäver blir till
+     * exempel "İ" två tecken: "i" plus en kombinerande punkt. Punkten finns inte i
+     * originaltexten och skulle göra att ordet aldrig hittas. Svenska å, ä och ö är
+     * hela tecken efter NFC-normaliseringen och påverkas inte.
+     */
+    private static String withoutCombiningMarks(String query) {
+        return Normalizer.normalize(query, Normalizer.Form.NFC).replaceAll("\\p{M}", "");
     }
 
     private static int indexOfIgnoreCase(String text, String part) {

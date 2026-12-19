@@ -47,28 +47,70 @@ public class SearchService {
         this.vectorMinScore = vectorMinScore;
     }
 
+    /**
+     * true om en reset tömde MongoDB men Redis inte svarade, så att gamla sökresultat
+     * fortfarande kan ligga kvar i cachen. Då töms cachen innan något läses från den.
+     */
+    private boolean invalidationPending;
+
     public double vectorMinScore() {
         return vectorMinScore;
     }
 
     /**
+     * Glömmer att vektorindexet finns. Anropas INNAN samlingarna tas bort, så att
+     * programmet inte litar på ett index som kanske redan har försvunnit om
+     * borttagningen avbryts halvvägs.
+     */
+    public void forgetVectorIndex() {
+        vectorSearch.forgetIndex();
+    }
+
+    /**
      * Glömmer vektorindexet och tömmer cachade sökresultat, efter att samlingarna tagits bort.
+     * Svarar inte Redis kommer programmet ihåg att cachen ska tömmas, och gör det vid
+     * nästa sökning när Redis svarar igen. Gamla resultat visas alltså aldrig efter en reset.
      *
      * @return antal borttagna cacheposter, eller -1 om Redis inte svarade
      */
     public int reset() {
         vectorSearch.forgetIndex();
         try {
-            return cache.clearResults();
+            int removed = cache.clearResults();
+            invalidationPending = false;
+            return removed;
         } catch (StoreUnavailableException e) {
+            invalidationPending = true;
             return -1;
         }
+    }
+
+    /** true om cachen fortfarande ska tömmas efter en reset när Redis inte svarade. */
+    public boolean invalidationPending() {
+        return invalidationPending;
+    }
+
+    /**
+     * Startar Redis-anropen för en sökning. Väntar en tömning sedan en reset görs den
+     * först. Misslyckas den hoppas cachen över i hela sökningen, så att inga gamla
+     * resultat kan läsas.
+     */
+    private CacheAccess openCache() {
+        CacheAccess redis = new CacheAccess();
+        if (invalidationPending) {
+            redis.run(() -> {
+                cache.clearResults();
+                invalidationPending = false;
+            });
+        }
+        return redis;
     }
 
     /**
      * Resultatet av en sökning.
      *
-     * @param fromCache       true om hela resultatet kom från Redis
+     * @param fromCache       true om hela resultatet kom från Redis. Det gäller oberoende av
+     *                        cacheAvailable, som bara säger om Redis svarade på alla anrop
      * @param secondsLeft     återstående TTL för cacheposten, eller -1 vid cachemiss
      * @param vectorFromCache true om frågevektorn kom från Redis i stället för Ollama
      * @param cacheAvailable  false om Redis inte svarade och sökningen gick direkt mot MongoDB
@@ -80,7 +122,7 @@ public class SearchService {
     public Outcome fullText(String query) {
         long start = System.nanoTime();
         String normalized = normalize(query);
-        CacheAccess redis = new CacheAccess();
+        CacheAccess redis = openCache();
         record(redis, "search", normalized);
 
         Optional<List<SearchHit>> cached = redis.call(() -> cache.getResults("search", normalized), Optional.empty());
@@ -97,7 +139,7 @@ public class SearchService {
     public Outcome vector(String query) throws IOException, InterruptedException {
         long start = System.nanoTime();
         String normalized = normalize(query);
-        CacheAccess redis = new CacheAccess();
+        CacheAccess redis = openCache();
         record(redis, "vsearch", normalized);
 
         Optional<List<SearchHit>> cached = redis.call(() -> cache.getResults("vsearch", normalized), Optional.empty());
@@ -124,7 +166,7 @@ public class SearchService {
     public Outcome hybrid(String query) throws IOException, InterruptedException {
         long start = System.nanoTime();
         String normalized = normalize(query);
-        CacheAccess redis = new CacheAccess();
+        CacheAccess redis = openCache();
         record(redis, "hsearch", normalized);
 
         Optional<List<SearchHit>> cached = redis.call(() -> cache.getResults("hsearch", normalized), Optional.empty());
@@ -142,7 +184,9 @@ public class SearchService {
     private Outcome cacheHit(CacheAccess redis, String type, String normalized, List<SearchHit> hits, long start) {
         redis.run(() -> store.increment(RedisKeys.STAT_CACHE_HITS, 1));
         long secondsLeft = redis.call(() -> cache.secondsLeft(type, normalized), -1L);
-        return new Outcome(hits, true, elapsed(start), secondsLeft, true, redis.available());
+        // Resultatet kom från Redis även om ett senare anrop (till exempel TTL) misslyckades.
+        // Ingen frågevektor behövdes, så vectorFromCache är false.
+        return new Outcome(hits, true, elapsed(start), secondsLeft, false, redis.available());
     }
 
     private void record(CacheAccess redis, String type, String query) {

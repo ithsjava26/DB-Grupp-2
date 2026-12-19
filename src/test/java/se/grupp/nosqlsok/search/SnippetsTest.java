@@ -33,6 +33,18 @@ class SnippetsTest {
     }
 
     @Test
+    @DisplayName("Ett sökord som blir längre med små bokstäver hittas ändå")
+    void queryWordThatGrowsWhenLowercased() {
+        // "İstanbul" blir "i̇stanbul" (nio tecken) i den normaliserade frågan
+        String text = "Staden har länge varit en mötesplats för handel. ".repeat(10)
+                + "İstanbul ligger vid Bosporen, mellan Europa och Asien.";
+
+        String snippet = Snippets.around(text, SearchService.normalize("İstanbul"));
+
+        assertTrue(snippet.contains("İstanbul"), snippet);
+    }
+
+    @Test
     @DisplayName("Utdraget visar stället där sökordet står")
     void snippetContainsSearchWord() {
         String snippet = Snippets.around(CARCASSONNE, "ringmurar");

@@ -45,8 +45,8 @@ Gör stegen **i den här ordningen**. Steg 2 måste vara klart innan steg 3, ann
 
 **Steg 1. Klona projektet**
 ```powershell
-git clone https://github.com/AsonP/JUV26D-JAVA02-GRUPP_MYOWN.git
-cd JUV26D-JAVA02-GRUPP_MYOWN
+git clone https://github.com/ithsjava26/DB-Grupp-2.git
+cd DB-Grupp-2
 ```
 
 **Steg 2. Skapa din egen inställningsfil**
@@ -413,7 +413,7 @@ Importera alltid `stader` före `kantfall`, annars finns inget original att jäm
 | `MONGO_HOST`, `MONGO_PORT` | `localhost`, `27017` | Var MongoDB finns |
 | `MONGO_DATABASE` | `nosqlsok` | Databasens namn |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Var Redis finns |
-| `REDIS_PASSWORD` | tomt | Valfritt lösenord till Redis. Tomt för lokal utveckling. |
+| `REDIS_PASSWORD` | tomt | Valfritt lösenord till Redis. Tomt för lokal utveckling. Sätts det måste Redis-servern också kräva samma lösenord, se avsnittet Säkerhet. |
 | `OLLAMA_URL` | `http://localhost:11434` | Var Ollama finns |
 | `EMBEDDING_MODEL` | `bge-m3` | AI-modellen som skapar vektorer. Flerspråkig, klarar svenska. |
 | `CACHE_TTL_SECONDS` | `300` | Hur länge sökresultat ligger kvar i Redis (1–86 400 sekunder) |
@@ -532,7 +532,11 @@ src/main/java/se/grupp/nosqlsok/
 **Nätverk**
 - Portarna i `docker-compose.yml` är bundna till `127.0.0.1`, så att databaserna bara går att nå från den egna datorn och inte från andra på nätverket.
 - Alla anslutningar har tidsgränser (MongoDB 5 s för anslutning och 30 s för svar, Redis 2 s, Ollama 5 s för anslutning), så att programmet aldrig hänger sig.
-- Redis kan skyddas med lösenord via `REDIS_PASSWORD`.
+- Redis kan skyddas med lösenord via `REDIS_PASSWORD`. Programmet skickar då lösenordet, men Redis-containern i `docker-compose.yml` kräver inget lösenord från början. Servern måste därför också ställas in, till exempel genom att lägga till följande under tjänsten `redis` i `docker-compose.yml`:
+  ```yaml
+  command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
+  ```
+  Starta sedan om Redis med `docker compose up -d redis`. Lösenordet läses då från `.env` av både Docker Compose och programmet, så samma regler för tecken gäller som för `MONGO_PASSWORD`. Utan den här inställningen godtar Redis alla anslutningar, oavsett `REDIS_PASSWORD`.
 
 **Felhantering**
 - Ett fel i ett kommando fångas i `CommandLoop` och visas som ett begripligt meddelande. Programmet fortsätter.

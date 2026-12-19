@@ -242,10 +242,12 @@ public class CommandLoop {
             System.out.println("Avbrutet.");
             return;
         }
+        search.forgetVectorIndex();   // före borttagningen, ifall den avbryts halvvägs
         repository.deleteAll();
         int removed = search.reset();
         System.out.println("[OK] Dokument och chunks borttagna"
-                + (removed >= 0 ? ", " + removed + " cachade sökresultat tömda." : ". (Redis svarade inte, cachen är kvar.)"));
+                + (removed >= 0 ? ", " + removed + " cachade sökresultat tömda."
+                : ". (Redis svarade inte. Cachen töms vid nästa sökning när Redis svarar igen.)"));
         System.out.println("     Importera igen med 'import <sökväg>'.");
     }
 
@@ -281,11 +283,13 @@ public class CommandLoop {
     private void printOutcome(String type, String query, SearchService.Outcome outcome, String scoreLabel,
                               String noHitsDetail) {
         System.out.println("── " + type + ": " + query);
-        if (!outcome.cacheAvailable()) {
+        // Varifrån resultatet kom avgörs först. Att Redis slutade svara efter en cacheträff
+        // (till exempel när giltighetstiden hämtades) ändrar inte att resultatet kom från Redis.
+        if (outcome.fromCache()) {
+            System.out.printf("[CACHE HIT]  %d ms – från Redis%s%n", outcome.millis(),
+                    outcome.secondsLeft() >= 0 ? ", giltig " + outcome.secondsLeft() + " s till" : "");
+        } else if (!outcome.cacheAvailable()) {
             System.out.printf("[UTAN CACHE] %d ms – från MongoDB, Redis svarar inte%n", outcome.millis());
-        } else if (outcome.fromCache()) {
-            System.out.printf("[CACHE HIT]  %d ms – från Redis, giltig %d s till%n",
-                    outcome.millis(), outcome.secondsLeft());
         } else {
             System.out.printf("[CACHE MISS] %d ms – från MongoDB%s%n", outcome.millis(),
                     outcome.vectorFromCache() ? ", frågevektor från Redis" : "");

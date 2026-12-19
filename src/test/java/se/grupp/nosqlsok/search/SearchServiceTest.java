@@ -7,6 +7,7 @@ import se.grupp.nosqlsok.cache.InMemoryStore;
 import se.grupp.nosqlsok.cache.RedisKeys;
 import se.grupp.nosqlsok.cache.SearchCache;
 import se.grupp.nosqlsok.cache.SearchHistory;
+import se.grupp.nosqlsok.cache.StoreUnavailableException;
 import se.grupp.nosqlsok.embedding.EmbeddingClient;
 
 import java.util.List;
@@ -200,6 +201,59 @@ class SearchServiceTest {
         assertTrue(outcome.cacheAvailable());
         assertFalse(outcome.fromCache(), "Inget sparades medan Redis var nere");
         assertTrue(service.fullText("kanaler").fromCache());
+    }
+
+    @Test
+    @DisplayName("Reset när Redis är nere: gamla resultat visas inte när Redis svarar igen")
+    void pendingInvalidationAfterFailedReset() {
+        SearchService service = service(0);
+        service.fullText("kanaler");                       // sparas i cachen
+        store.setDown(true);
+
+        assertEquals(-1, service.reset());
+        assertTrue(service.invalidationPending());
+
+        store.setDown(false);
+        SearchService.Outcome outcome = service.fullText("kanaler");
+
+        assertFalse(outcome.fromCache(), "Cachen ska ha tömts före läsningen");
+        assertFalse(service.invalidationPending());
+        assertEquals(2, textSearcher.calls);
+    }
+
+    @Test
+    @DisplayName("Reset när Redis fortfarande är nere: cachen läses inte, tömningen väntar kvar")
+    void pendingInvalidationWaitsWhileRedisIsDown() {
+        SearchService service = service(0);
+        service.fullText("kanaler");
+        store.setDown(true);
+        service.reset();
+
+        SearchService.Outcome outcome = service.fullText("kanaler");
+
+        assertFalse(outcome.fromCache());
+        assertTrue(service.invalidationPending());
+    }
+
+    @Test
+    @DisplayName("Cacheträff räknas som träff även om Redis slutar svara direkt efteråt")
+    void cacheHitKeepsProvenance() {
+        // Redis svarar på allt utom frågan om giltighetstid, som kommer efter läsningen
+        InMemoryStore flaky = new InMemoryStore() {
+            @Override
+            public long secondsLeft(String key) {
+                throw new StoreUnavailableException("Redis svarar inte (test)", null);
+            }
+        };
+        SearchService service = new SearchService(textSearcher, vectorSearcher, embeddings,
+                new SearchCache(flaky, 300), new SearchHistory(flaky), flaky, 0);
+        service.fullText("kanaler");
+
+        SearchService.Outcome outcome = service.fullText("kanaler");
+
+        assertTrue(outcome.fromCache(), "Resultatet kom från Redis");
+        assertFalse(outcome.cacheAvailable(), "Redis slutade svara under sökningen");
+        assertFalse(outcome.vectorFromCache(), "Ingen frågevektor behövdes vid en cacheträff");
     }
 
     // ------------------------------------------------------------ Historik och räknare

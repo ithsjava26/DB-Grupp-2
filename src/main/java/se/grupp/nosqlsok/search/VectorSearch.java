@@ -72,7 +72,14 @@ public class VectorSearch implements VectorSearcher {
 
     private void ensureIndex(int dimensions) throws InterruptedException {
         if (indexReady) {
-            return;
+            // Indexet kan ha försvunnit utan att programmet vet om det, till exempel om
+            // samlingen tagits bort av en annan körning. $vectorSearch mot ett index som
+            // saknas ger inget fel, bara noll träffar. Därför kontrolleras det varje gång.
+            Document index = findIndex();
+            if (index != null && Boolean.TRUE.equals(index.getBoolean("queryable"))) {
+                return;
+            }
+            indexReady = false;
         }
 
         Document existing = findIndex();
