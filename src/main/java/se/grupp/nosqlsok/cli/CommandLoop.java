@@ -12,6 +12,8 @@ import se.grupp.nosqlsok.embedding.EmbeddingClient;
 import se.grupp.nosqlsok.ingest.FileImporter;
 import se.grupp.nosqlsok.repository.DocumentRepository;
 import se.grupp.nosqlsok.repository.StoredDocument;
+import se.grupp.nosqlsok.search.SearchHit;
+import se.grupp.nosqlsok.search.SearchService;
 
 import java.io.IOException;
 import java.time.ZoneId;
@@ -43,6 +45,11 @@ public class CommandLoop {
               show <filnamn>      Visa ett dokument i sin helhet
               reset               Ta bort alla dokument
 
+            Sökning
+              search <ord>        Fulltext – exakta ord
+              vsearch <fråga>     Vektor – liknande innebörd
+              hsearch <fråga>     Hybrid – fulltext och vektor tillsammans
+
             Redis
               history             Senaste sökningarna
               stats               Räknare och statistik
@@ -63,13 +70,15 @@ public class CommandLoop {
     private final SearchCache cache;
     private final FileImporter importer;
     private final DocumentRepository repository;
+    private final SearchService search;
     private final Scanner in = new Scanner(System.in);
     /** Sätts när det senaste kommandot var okänt eller gav ett fel. */
     private boolean lastCommandFailed;
 
     public CommandLoop(AppConfig config, MongoConnection mongo, KeyValueStore store, EmbeddingClient embeddings,
                        SearchHistory history, SearchCache cache,
-                       FileImporter importer, DocumentRepository repository) {
+                       FileImporter importer, DocumentRepository repository,
+                       SearchService search) {
         this.config = config;
         this.mongo = mongo;
         this.store = store;
@@ -78,6 +87,7 @@ public class CommandLoop {
         this.cache = cache;
         this.importer = importer;
         this.repository = repository;
+        this.search = search;
     }
 
     public void run() {
@@ -121,6 +131,9 @@ public class CommandLoop {
                 case "list" -> listDocuments();
                 case "show" -> showDocument(argument);
                 case "reset" -> reset();
+                case "search" -> fullTextSearch(argument);
+                case "vsearch" -> vectorSearch(argument);
+                case "hsearch" -> hybridSearch(argument);
                 case "history" -> printHistory();
                 case "stats" -> printStats();
                 case "cache" -> cacheCommand(argument);
@@ -135,6 +148,10 @@ public class CommandLoop {
                     lastCommandFailed = true;
                 }
             }
+        } catch (InterruptedException e) {
+            lastCommandFailed = true;
+            Thread.currentThread().interrupt();
+            return false;
         } catch (StoreUnavailableException e) {
             lastCommandFailed = true;
             System.out.println("[FEL] Redis svarar inte. Kör 'check', och starta tjänsterna med 'docker compose up -d'.");
@@ -142,7 +159,7 @@ public class CommandLoop {
             lastCommandFailed = true;
             System.out.println("[FEL] MongoDB: " + e.getMessage());
             System.out.println("      Kör 'check', och starta tjänsterna med 'docker compose up -d'.");
-        } catch (IllegalStateException e) {
+        } catch (IOException | IllegalStateException e) {
             lastCommandFailed = true;
             System.out.println("[FEL] " + e.getMessage());
         } catch (RuntimeException e) {
@@ -226,15 +243,66 @@ public class CommandLoop {
             return;
         }
         repository.deleteAll();
-        int removed;
-        try {
-            removed = cache.clearResults();
-        } catch (StoreUnavailableException e) {
-            removed = -1;
-        }
+        int removed = search.reset();
         System.out.println("[OK] Dokument och chunks borttagna"
                 + (removed >= 0 ? ", " + removed + " cachade sökresultat tömda." : ". (Redis svarade inte, cachen är kvar.)"));
         System.out.println("     Importera igen med 'import <sökväg>'.");
+    }
+
+    // ---------------------------------------------------------------- Sökning
+
+    private void fullTextSearch(String query) {
+        if (query.isBlank()) {
+            System.out.println("Användning: search <ord>, t.ex. search kanalerna");
+            return;
+        }
+        printOutcome("FULLTEXT", query, search.fullText(query), "textScore", "");
+    }
+
+    private void vectorSearch(String query) throws IOException, InterruptedException {
+        if (query.isBlank()) {
+            System.out.println("Användning: vsearch <fråga>, t.ex. vsearch stad byggd på vatten");
+            return;
+        }
+        String noHits = search.vectorMinScore() > 0
+                ? " (ingen träff hade likhet över " + search.vectorMinScore() + ")"
+                : "";
+        printOutcome("VEKTOR", query, search.vector(query), "likhet", noHits);
+    }
+
+    private void hybridSearch(String query) throws IOException, InterruptedException {
+        if (query.isBlank()) {
+            System.out.println("Användning: hsearch <fråga>, t.ex. hsearch var kan man se norrsken");
+            return;
+        }
+        printOutcome("HYBRID", query, search.hybrid(query), "hybridpoäng", "");
+    }
+
+    private void printOutcome(String type, String query, SearchService.Outcome outcome, String scoreLabel,
+                              String noHitsDetail) {
+        System.out.println("── " + type + ": " + query);
+        if (!outcome.cacheAvailable()) {
+            System.out.printf("[UTAN CACHE] %d ms – från MongoDB, Redis svarar inte%n", outcome.millis());
+        } else if (outcome.fromCache()) {
+            System.out.printf("[CACHE HIT]  %d ms – från Redis, giltig %d s till%n",
+                    outcome.millis(), outcome.secondsLeft());
+        } else {
+            System.out.printf("[CACHE MISS] %d ms – från MongoDB%s%n", outcome.millis(),
+                    outcome.vectorFromCache() ? ", frågevektor från Redis" : "");
+        }
+
+        List<SearchHit> hits = outcome.hits();
+        if (hits.isEmpty()) {
+            System.out.println("Inga träffar" + noHitsDetail + ".");
+            return;
+        }
+        for (int i = 0; i < hits.size(); i++) {
+            SearchHit hit = hits.get(i);
+            System.out.printf("%d. %s (chunk %d)  %s %.3f%n", i + 1, hit.fileName(), hit.chunkIndex(),
+                    scoreLabel, hit.score());
+            System.out.println("   " + hit.snippet());
+        }
+        System.out.println("   Hela texten: show <filnamn>");
     }
 
     // ---------------------------------------------------------------- Redis
