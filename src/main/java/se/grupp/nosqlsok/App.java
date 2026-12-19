@@ -9,6 +9,9 @@ import se.grupp.nosqlsok.config.AppConfig;
 import se.grupp.nosqlsok.db.MongoConnection;
 import se.grupp.nosqlsok.db.RedisConnection;
 import se.grupp.nosqlsok.embedding.OllamaEmbeddingClient;
+import se.grupp.nosqlsok.ingest.Chunker;
+import se.grupp.nosqlsok.ingest.FileImporter;
+import se.grupp.nosqlsok.repository.DocumentRepository;
 
 /**
  * Startpunkt. Läser inställningarna, öppnar anslutningarna och kopplar ihop alla delar.
@@ -41,8 +44,13 @@ public class App {
             SearchCache cache = SearchCache.forConfig(store, config);
             SearchHistory history = new SearchHistory(store);
 
+            DocumentRepository repository = new DocumentRepository(mongo.database());
+            Chunker chunker = new Chunker(config.chunkMaxWords(), config.chunkOverlapWords());
+            FileImporter importer = new FileImporter(repository, chunker, embeddings, store, cache);
+
             CommandLoop cli = new CommandLoop(config, mongo, store, embeddings,
-                    history, cache);
+                    history, cache,
+                    importer, repository);
             if (args.length > 0) {
                 succeeded = cli.runOnce(String.join(" ", args));
             } else {
