@@ -243,8 +243,14 @@ public class CommandLoop {
             return;
         }
         search.forgetVectorIndex();   // före borttagningen, ifall den avbryts halvvägs
-        repository.deleteAll();
-        int removed = search.reset();
+        int removed;
+        try {
+            repository.deleteAll();
+        } finally {
+            // Cachen töms även om borttagningen misslyckades halvvägs, så att inga
+            // sparade resultat pekar på dokument som kanske redan är borttagna
+            removed = search.reset();
+        }
         System.out.println("[OK] Dokument och chunks borttagna"
                 + (removed >= 0 ? ", " + removed + " cachade sökresultat tömda."
                 : ". (Redis svarade inte. Cachen töms vid nästa sökning när Redis svarar igen.)"));
