@@ -12,6 +12,9 @@ import se.grupp.nosqlsok.embedding.OllamaEmbeddingClient;
 import se.grupp.nosqlsok.ingest.Chunker;
 import se.grupp.nosqlsok.ingest.FileImporter;
 import se.grupp.nosqlsok.repository.DocumentRepository;
+import se.grupp.nosqlsok.search.FullTextSearch;
+import se.grupp.nosqlsok.search.SearchService;
+import se.grupp.nosqlsok.search.VectorSearch;
 
 /**
  * Startpunkt. Läser inställningarna, öppnar anslutningarna och kopplar ihop alla delar.
@@ -48,9 +51,15 @@ public class App {
             Chunker chunker = new Chunker(config.chunkMaxWords(), config.chunkOverlapWords());
             FileImporter importer = new FileImporter(repository, chunker, embeddings, store, cache);
 
+            SearchService search = new SearchService(
+                    new FullTextSearch(mongo.database()),
+                    new VectorSearch(mongo.database()),
+                    embeddings, cache, history, store, config.vectorMinScore());
+
             CommandLoop cli = new CommandLoop(config, mongo, store, embeddings,
                     history, cache,
-                    importer, repository);
+                    importer, repository,
+                    search);
             if (args.length > 0) {
                 succeeded = cli.runOnce(String.join(" ", args));
             } else {
